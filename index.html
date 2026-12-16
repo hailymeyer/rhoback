@@ -87,6 +87,10 @@ function hostStart() {
   const pr = db.ref(ROOT + TV.code + '/players');
   pr.on('value', s => { TV.players = s.val() || {}; if (TV.phase == 'setup') tvRender(); });
   TV.refs.push(pr);
+  fetch('key.json', {cache: 'no-store'})
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(j => { TV.key = j; tvRender(); })
+    .catch(err => { alert('Could not load key.json from GitHub: ' + err.message); });
   tvRender();
 }
 
