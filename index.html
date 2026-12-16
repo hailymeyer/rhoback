@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rhoback or Not</title>
+<style>
+:root{--navy:#1b2a4a;--orange:#e8772e;--ink:#1b2a4a;--good:#2e8b57;--bad:#c0392b;--dim:#6b7280}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;background:var(--navy);color:#fff;min-height:100vh}
+#app{max-width:1100px;margin:0 auto;padding:20px}
+h1{margin:0 0 8px;font-size:46px;color:var(--orange)}
+h2{font-size:30px;margin:0 0 10px}
+p{font-size:20px;line-height:1.4;margin:8px 0}
+button{font:inherit;font-size:22px;padding:14px 22px;border:0;border-radius:10px;cursor:pointer;background:#fff;color:var(--navy)}
+button.pri{background:var(--orange);color:#fff}
+button:disabled{opacity:.4;cursor:not-allowed}
+input{font:inherit;font-size:24px;padding:10px;border-radius:8px;border:2px solid var(--ink)}
+.card{background:#fff;color:var(--ink);border-radius:16px;padding:18px;margin:12px 0}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.char{background:#f4f1ea;color:var(--ink);border-radius:14px;padding:10px;text-align:center;cursor:pointer;border:4px solid transparent}
+.char.taken{opacity:.35;cursor:not-allowed}
+.char svg{width:90px;height:auto;display:block;margin:0 auto}
+.who{display:flex;align-items:center;gap:14px;background:#f4f1ea;color:var(--ink);border-radius:12px;padding:8px 14px;margin:8px 0;font-size:22px}
+.who svg{width:56px;height:auto;flex:0 0 auto}
+.who .end{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.who button{font-size:20px;padding:10px 16px;background:var(--navy);color:#fff}
+.shirt{display:block;margin:0 auto;max-height:50vh;border-radius:12px;background:#fff}
+.timer{height:16px;background:#ffffff44;border-radius:8px;overflow:hidden;margin:12px 0}
+.timer div{height:100%;background:var(--orange);width:100%}
+.code{font-size:72px;letter-spacing:10px;color:var(--orange)}
+.small{font-size:16px;color:var(--dim)}
+.ok{color:var(--good);font-weight:bold}.no{color:var(--bad);font-weight:bold}
+.big{font-size:30px}
+table{width:100%;border-collapse:collapse;font-size:26px;color:var(--ink)}
+td{padding:8px;border-bottom:1px solid #ddd}
+td svg{width:50px;height:auto;vertical-align:middle}
+.phone{font-size:22px}
+.phone button{width:100%;margin:8px 0;font-size:28px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="cast.js"></script>
+<script>
+// ================= Setup =================
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const ROOT = 'rhoback/';
+const TIME_MS = 10000;
+const PER_ROUND = 5;
+const ROUND_PTS = [100, 200];
+const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+const CH = [['dawn','Dawn','dawn_home'],['ryan','Ryan','ryan_shirt'],['tyler','Tyler','tyler_tee'],['evan','Evan','evan_golf'],['heidi','Heidi','heidi_wine'],['haily','Haily','haily_wine'],['ella','Ella','ella'],['aubry','Aubry','aubry']];
+const lookOf = k => CH.find(c => c[0] == k)[2];
+const nameOf = k => CH.find(c => c[0] == k)[1];
+
+const $ = id => document.getElementById(id);
+const show = h => { $('app').innerHTML = h; };
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const makeCode = () => Array.from({length: 4}, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+const sprite = k => spriteSVG(lookOf(k));
+
+// ================= Landing =================
+function landing() {
+  show(`<h1>Rhoback or Not</h1>
+  <div class="card"><h2>On the TV</h2><button class="pri big" data-act="host">Host on the TV</button></div>
+  <div class="card"><h2>On your phone</h2><p>Type the room code from the TV.</p>
+    <div class="row"><input id="codeIn" maxlength="4" autocomplete="off" placeholder="ABCD" style="text-transform:uppercase;width:200px">
+    <button class="pri big" data-act="join">Join</button></div></div>`);
+}
+
+// ================= TV (host) =================
+const TV = {code: null, phase: 'setup', key: null, players: {}, seq: [], queue: [], step: 0,
+  answers: {}, wagers: {}, deadline: 0, iv: null, refs: []};
+
+function hostStart() {
+  TV.code = makeCode();
+  TV.phase = 'setup';
+  db.ref(ROOT + TV.code).set({phase: 'setup', step: 0});
+  const pr = db.ref(ROOT + TV.code + '/players');
+  pr.on('value', s => { TV.players = s.val() || {}; if (TV.phase == 'setup') tvRender(); });
+  TV.refs.push(pr);
+  tvRender();
+}
+
+function joinUrl() { return location.href.split('?')[0].replace(/#.*$/, ''); }
+
+function tvRender() {
+  const n = Object.keys(TV.players).length;
+  if (TV.phase == 'setup') {
+    show(`<h1>Rhoback or Not</h1>
+    <div class="card"><p>Phones: open <b>${joinUrl()}</b>, tap Join, and type this code:</p>
+      <div class="code">${TV.code}</div></div>
+    <div class="card"><h2>Who's in (${n}/8)</h2>
+      <div class="grid">${Object.values(TV.players).map(p => `<div class="char">${sprite(p.key)}<div>${p.name}</div></div>`).join('') || '<p class="small">Waiting for players…</p>'}</div></div>
+    <div class="card">${TV.key
+      ? `<p>Answer key loaded: ${TV.key.shirts.length} shirts.</p>`
+      : `<p>Load the answer key file (key.json):</p><input type="file" id="keyFile" accept=".json,application/json">`}</div>
+    <div class="row"><button class="pri big" data-act="tv-begin" ${TV.key && n >= 1 ? '' : 'disabled'}>Start game</button></div>`);
+  } else if (TV.phase == 'intro') {
+    show(`<h1>Rhoback or Not</h1>
+    <div class="card"><h2>How to play</h2>
+      <p>A shirt appears on the TV. Is it a real Rhoback, or not? Tap your answer on your phone before the 10 seconds run out.</p>
+      <p><b>Round 1:</b> 5 shirts, 100 points each. <b>Round 2:</b> 5 shirts, 200 points each.</p>
+      <p><b>Bonus round:</b> 1 shirt. Set your wager before it appears, from 0 up to your total. Right wins it, wrong loses it.</p></div>
+    <div class="row"><button class="pri big" data-act="tv-go">Start round 1</button></div>`);
+  } else if (TV.phase == 'answer') {
+    const i = TV.step, st = TV.seq[i], shirt = TV.queue[i];
+    const answered = Object.keys(TV.answers).length;
+    show(`<div class="small" style="color:#fff">${st.bonus ? 'Bonus round' : st.label + ' · shirt ' + st.n + ' of ' + PER_ROUND + ' · ' + st.pts + ' pts'}</div>
+    <div class="card"><img class="shirt" src="${shirt.src}" alt="shirt">
+      <div class="timer"><div id="bar"></div></div>
+      <p class="small">${answered} of ${n} answered</p></div>`);
+  } else if (TV.phase == 'wager') {
+    const wagered = Object.keys(TV.wagers).length;
+    show(`<div class="small" style="color:#fff">Bonus round · set your wagers</div>
+    <div class="card"><h2>Wagers are in: ${wagered} of ${n}</h2>
+      <p>Each player wagers from 0 up to their total on their phone. The shirt appears once everyone has locked in.</p>
+      ${Object.values(TV.players).map(p => `<div class="who">${sprite(p.key)}<span>${p.name} (${p.score || 0} pts)</span><span class="end">${TV.wagers[p.key] !== undefined ? '<b class="ok">locked</b>' : '<span class="small">waiting</span>'}</span></div>`).join('')}
+    </div>
+    <div class="row"><button class="pri big" data-act="tv-lock">Show the shirt now</button></div>`);
+  } else if (TV.phase == 'reveal') {
+    const shirt = TV.queue[TV.step], st = TV.seq[TV.step];
+    const res = TV.results || {};
+    show(`<div class="small" style="color:#fff">${st.bonus ? 'Bonus round' : st.label + ' · shirt ' + st.n + ' of ' + PER_ROUND}</div>
+    <div class="card"><img class="shirt" src="${shirt.src}" alt="shirt">
+      <h2 style="margin-top:12px">${shirt.real ? 'This IS a Rhoback' : 'This is NOT a Rhoback'}</h2>
+      ${Object.values(TV.players).map(p => {
+        const r = res[p.key] || {};
+        const cls = r.correct ? 'ok' : 'no';
+        const txt = !r.answered ? 'No answer' : (r.correct ? '✓ +' + r.delta : (st.bonus ? 'Wrong ' + r.delta : '✗ 0'));
+        return `<div class="who">${sprite(p.key)}<span>${p.name}</span><span class="end"><b class="${cls}">${txt}</b> <span class="small">total ${p.score || 0}</span></span></div>`;
+      }).join('')}
+    </div>
+    <div class="row"><button class="pri big" data-act="tv-next">${TV.step + 1 >= TV.seq.length ? 'See results' : 'Next shirt'}</button></div>`);
+  } else if (TV.phase == 'summary') {
+    const ranked = Object.values(TV.players).sort((a, b) => (b.score || 0) - (a.score || 0));
+    show(`<h1>Game Summary</h1><div class="card"><table>
+      ${ranked.map((p, i) => `<tr><td style="width:60px">${i + 1}</td><td>${sprite(p.key)}</td><td>${p.name}</td><td style="text-align:right"><b>${p.score || 0}</b></td></tr>`).join('')}
+      </table></div>
+      <div class="row"><button class="pri" data-act="tv-again">Back to lobby</button></div>`);
+  }
+}
+
+function tvBegin() {
+  const n = Object.keys(TV.players).length;
+  if (!TV.key || n < 1) return;
+  TV.queue = shuffle(TV.key.shirts).slice(0, 2 * PER_ROUND + 1).map(s => ({src: 'shirts/' + s.file, real: !!s.real, file: s.file}));
+  TV.seq = [];
+  for (let i = 0; i < PER_ROUND; i++) TV.seq.push({pts: ROUND_PTS[0], label: 'Round 1', n: i + 1});
+  for (let i = 0; i < PER_ROUND; i++) TV.seq.push({pts: ROUND_PTS[1], label: 'Round 2', n: i + 1});
+  TV.seq.push({bonus: true, label: 'Bonus', n: 1, pts: 0});
+  const scores = {};
+  Object.keys(TV.players).forEach(k => scores[k + '/score'] = 0);
+  db.ref(ROOT + TV.code + '/players').update(scores);
+  setPhase('intro', {step: 0});
+  TV.phase = 'intro';
+  tvRender();
+}
+
+function setPhase(phase, extra) {
+  TV.phase = phase;
+  db.ref(ROOT + TV.code).update(Object.assign({phase}, extra || {}));
+}
+
+function startStep(i) {
+  TV.step = i;
+  if (TV.seq[i].bonus) return startWagers(i);
+  beginAnswer(i);
+}
+
+function startWagers(i) {
+  TV.wagers = {};
+  db.ref(ROOT + TV.code + '/wagers').remove();
+  listen('wagers', ROOT + TV.code + '/wagers', s => {
+    TV.wagers = s.val() || {};
+    if (TV.phase == 'wager') {
+      tvRender();
+      if (Object.keys(TV.wagers).length >= Object.keys(TV.players).length) lockWagers();
+    }
+  });
+  setPhase('wager', {step: i});
+  tvRender();
+}
+
+function lockWagers() {
+  if (TV.phase != 'wager') return;
+  unlisten('wagers');
+  beginAnswer(TV.step);
+}
+
+function beginAnswer(i) {
+  TV.phase = 'answer';
+  TV.answers = {};
+  TV.deadline = Date.now() + TIME_MS;
+  db.ref(ROOT + TV.code + '/answers/' + i).remove();
+  listen('answers', ROOT + TV.code + '/answers/' + i, s => {
+    TV.answers = s.val() || {};
+    if (TV.phase == 'answer') {
+      tvRender();
+      if (Object.keys(TV.answers).length >= Object.keys(TV.players).length) reveal();
+    }
+  });
+  db.ref(ROOT + TV.code).update({phase: 'answer', step: i, deadline: TV.deadline, shirt: TV.queue[i].src});
+  clearInterval(TV.iv);
+  TV.iv = setInterval(() => {
+    if (TV.phase != 'answer') return;
+    const left = Math.max(0, TV.deadline - Date.now());
+    const bar = $('bar'); if (bar) bar.style.width = (left / TIME_MS * 100) + '%';
+    if (left <= 0) reveal();
+  }, 100);
+  tvRender();
+}
+
+function reveal() {
+  if (TV.phase != 'answer') return;
+  TV.phase = 'reveal';
+  clearInterval(TV.iv);
+  unlisten('answers');
+  const i = TV.step, st = TV.seq[i], shirt = TV.queue[i];
+  const res = {}, updates = {};
+  Object.values(TV.players).forEach(p => {
+    const v = TV.answers[p.key];
+    let r;
+    if (v === undefined) r = {answered: false, correct: false, delta: 0};
+    else {
+      const correct = (v === 'real') === shirt.real;
+      let delta;
+      if (st.bonus) { const w = Number(TV.wagers[p.key]) || 0; delta = correct ? w : -w; }
+      else delta = correct ? st.pts : 0;
+      r = {answered: true, correct, delta};
+    }
+    res[p.key] = r;
+    p.score = (p.score || 0) + r.delta;
+    updates['players/' + p.key + '/score'] = p.score;
+  });
+  TV.results = res;
+  db.ref(ROOT + TV.code).update(Object.assign(updates, {phase: 'reveal', reveal: {real: shirt.real, results: res}}));
+  tvRender();
+}
+
+function tvNext() {
+  if (TV.step + 1 >= TV.seq.length) {
+    setPhase('summary');
+    tvRender();
+    return;
+  }
+  startStep(TV.step + 1);
+}
+
+// Listener bookkeeping (one active answer/wager listener at a time)
+const LIS = {};
+function listen(name, path, fn) { unlisten(name); const ref = db.ref(path); ref.on('value', fn); LIS[name] = {ref, fn}; }
+function unlisten(name) { if (LIS[name]) { LIS[name].ref.off('value', LIS[name].fn); delete LIS[name]; } }
+
+// ================= Phones =================
+const PH = {code: null, me: null, state: {}, iv: null};
+
+function phoneJoin(code) {
+  code = (code || '').trim().toUpperCase();
+  if (code.length < 4) return;
+  PH.code = code;
+  PH.me = localStorage.getItem('rhoback-me-' + code) || null;
+  db.ref(ROOT + code).on('value', s => {
+    PH.state = s.val() || {};
+    phoneRender();
+  });
+}
+
+function phoneRender() {
+  const st = PH.state, me = PH.me, code = PH.code;
+  clearInterval(PH.iv);
+  if (!st.phase) {
+    show(`<div class="card phone"><h2>No game with code ${code}</h2><p>Check the code on the TV.</p></div>`);
+    return;
+  }
+  const players = st.players || {};
+  if (!me || !players[me]) {
+    if (st.phase != 'setup') {
+      show(`<div class="card phone"><h2>This game already started</h2><p>Ask the host for a new code.</p></div>`);
+      return;
+    }
+    show(`<div class="card phone"><h2>Pick your sprite</h2>
+      <div class="grid">${CH.map(([k, n, look]) => `<div class="char ${players[k] ? 'taken' : ''}" data-act="ph-claim" data-k="${k}">${spriteSVG(look)}<div>${n}</div></div>`).join('')}</div>
+      <p id="claimErr" class="no"></p></div>`);
+    return;
+  }
+  const p = players[me];
+  const head = `<div class="who">${sprite(me)}<span>${p.name}</span><span class="end"><b>${p.score || 0} pts</b></span></div>`;
+  if (st.phase == 'setup') {
+    show(`<div class="card phone">${head}<p>You're in. Waiting for the host to start.</p></div>`);
+  } else if (st.phase == 'intro') {
+    show(`<div class="card phone">${head}<p>Look at the TV. The game is about to start.</p></div>`);
+  } else if (st.phase == 'answer') {
+    const step = st.step;
+    const mine = (st.answers || {})[step] && st.answers[step][me];
+    const bonus = st.step == 10;
+    show(`<div class="card phone">${head}
+      <h2>${bonus ? 'Bonus shirt' : 'Shirt ' + (st.step < 5 ? st.step + 1 : st.step - 4) + (st.step < 5 ? ' (Round 1)' : ' (Round 2)')}</h2>
+      <p>Time left: <b id="left">…</b> seconds</p>
+      ${mine !== undefined ? `<p class="ok">Locked in: ${mine === 'real' ? 'Rhoback' : 'Not Rhoback'}</p>` : `
+      <button class="pri" data-act="ph-ans" data-v="real">Rhoback</button>
+      <button class="pri" data-act="ph-ans" data-v="fake">Not Rhoback</button>`}
+    </div>`);
+    const deadline = st.deadline;
+    PH.iv = setInterval(() => { const el = $('left'); if (el) el.textContent = Math.max(0, Math.ceil((deadline - Date.now()) / 1000)); }, 250);
+  } else if (st.phase == 'wager') {
+    const sub = (st.wagers || {})[me];
+    show(`<div class="card phone">${head}
+      ${sub !== undefined ? `<p class="ok">Wager locked: ${sub}. Look at the TV.</p>` : `
+      <h2>Your wager</h2><p>From 0 up to ${p.score || 0} points. Right wins it, wrong loses it.</p>
+      <input id="wagerIn" type="number" min="0" max="${p.score || 0}" value="0" style="width:100%">
+      <button class="pri" data-act="ph-wager">Lock wager</button>`}
+    </div>`);
+  } else if (st.phase == 'reveal') {
+    const r = ((st.reveal || {}).results || {})[me] || {};
+    const txt = !r.answered ? 'No answer' : (r.correct ? 'Correct! +' + r.delta : 'Wrong. ' + (r.delta < 0 ? r.delta : '+0'));
+    show(`<div class="card phone">${head}<h2 class="${r.correct ? 'ok' : 'no'}">${txt}</h2>
+      <p>Shirt was: ${(st.reveal || {}).real ? 'a Rhoback' : 'NOT a Rhoback'}</p><p class="small">Look at the TV for the next shirt.</p></div>`);
+  } else if (st.phase == 'summary') {
+    const ranked = Object.entries(players).map(([k, v]) => ({k, s: v.score || 0})).sort((a, b) => b.s - a.s);
+    const place = ranked.findIndex(x => x.k == me) + 1;
+    show(`<div class="card phone">${head}<h2>Final: ${p.score || 0} pts</h2><p>You finished ${place} of ${ranked.length}.</p></div>`);
+  }
+}
+
+function phoneClaim(k) {
+  const ref = db.ref(ROOT + PH.code + '/players/' + k);
+  ref.transaction(cur => cur === null ? {name: nameOf(k), key: k, score: 0} : undefined, (err, committed, snap) => {
+    const v = snap && snap.val();
+    if (committed && v && v.key == k) {
+      PH.me = k;
+      localStorage.setItem('rhoback-me-' + PH.code, k);
+      phoneRender();
+    } else {
+      const e = $('claimErr'); if (e) e.textContent = 'Someone just took that one. Pick another.';
+    }
+  });
+}
+
+function phoneAnswer(v) {
+  if (PH.state.phase != 'answer') return;
+  if (Date.now() > PH.state.deadline) return;
+  db.ref(ROOT + PH.code + '/answers/' + PH.state.step + '/' + PH.me).set(v);
+}
+
+function phoneWager() {
+  const p = (PH.state.players || {})[PH.me] || {};
+  const max = p.score || 0;
+  let w = Math.floor(Number(($('wagerIn') || {}).value) || 0);
+  w = Math.min(Math.max(0, w), max);
+  db.ref(ROOT + PH.code + '/wagers/' + PH.me).set(w);
+}
+
+// ================= Events =================
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.act;
+  if (a == 'host') hostStart();
+  else if (a == 'join') phoneJoin($('codeIn').value);
+  else if (a == 'tv-begin') tvBegin();
+  else if (a == 'tv-go') startStep(0);
+  else if (a == 'tv-lock') lockWagers();
+  else if (a == 'tv-next') tvNext();
+  else if (a == 'tv-again') { TV.phase = 'setup'; setPhase('setup'); tvRender(); }
+  else if (a == 'ph-claim') phoneClaim(el.dataset.k);
+  else if (a == 'ph-ans') phoneAnswer(el.dataset.v);
+  else if (a == 'ph-wager') phoneWager();
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id != 'keyFile') return;
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const j = JSON.parse(reader.result);
+      if (!Array.isArray(j.shirts) || j.shirts.length < 2 * PER_ROUND + 1) throw new Error('needs at least 11 shirts');
+      TV.key = j;
+      tvRender();
+    } catch (err) {
+      alert('That key file did not load: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+});
+
+landing();
+</script>
+</body>
+</html>
