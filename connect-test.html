@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rhoback connection check</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;background:#1b2a4a;color:#fff;margin:0;padding:24px}
+h1{color:#e8772e}
+input,button{font:inherit;font-size:22px;padding:12px;border-radius:8px;border:0}
+button{background:#e8772e;color:#fff;cursor:pointer}
+.card{background:#fff;color:#1b2a4a;border-radius:14px;padding:18px;margin-top:16px;font-size:20px}
+</style></head>
+<body>
+<h1>Rhoback connection check</h1>
+<p>Open this page on the TV and on a phone. Type the same room code on both, then tap Send ping. Each device should show the other's ping.</p>
+<div class="row"><input id="code" maxlength="4" placeholder="ABCD" autocomplete="off" style="text-transform:uppercase"> <button id="join">Join room</button></div>
+<div class="row" style="margin-top:12px"><button id="ping" disabled>Send ping</button></div>
+<div class="card" id="status">Not connected yet.</div>
+<div class="card" id="log"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+const deviceId = Math.random().toString(36).slice(2,8);
+let room = null;
+
+document.getElementById('join').onclick = () => {
+  const code = document.getElementById('code').value.trim().toUpperCase();
+  if (code.length < 2) return;
+  room = 'connect-test/' + code;
+  document.getElementById('ping').disabled = false;
+  document.getElementById('status').textContent = 'Joined room ' + code + '. Listening…';
+  db.ref(room + '/pings').limitToLast(10).on('child_added', snap => {
+    const p = snap.val();
+    const line = document.createElement('div');
+    line.textContent = (p.device === deviceId ? 'You' : 'Other device') + ' pinged at ' + new Date(p.t).toLocaleTimeString();
+    document.getElementById('log').prepend(line);
+  }, err => {
+    document.getElementById('status').textContent = 'Connection error: ' + err.message;
+  });
+};
+
+document.getElementById('ping').onclick = () => {
+  db.ref(room + '/pings').push({ device: deviceId, t: firebase.database.ServerValue.TIMESTAMP })
+    .then(() => document.getElementById('status').textContent = 'Ping saved to the database.')
+    .catch(err => document.getElementById('status').textContent = 'Write failed: ' + err.message);
+};
+</script>
+</body></html>
